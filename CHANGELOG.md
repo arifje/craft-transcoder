@@ -1,5 +1,9 @@
 # Transcoder Changelog
 
+## 5.0.5 - 2026.11.03
+### Fixed
+* Inspect and process uploaded media across sites. Skip obsolete automatic inspections for trashed or derivative elements and warn when an ID still has no element row after bounded retries. Live assets with unavailable sources still fail visibly.
+
 ## 5.0.4 - 2026.09.29
 ### Fixed
 * Read-only video poster/thumbnail lookups (`generate` false) no longer run ffprobe against the source or log the full candidate list; they return before building the ffmpeg command. This removes slow, failing ffprobe calls on every page view when a poster is missing and the source is remote or unavailable.

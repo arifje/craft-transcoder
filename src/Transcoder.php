@@ -427,7 +427,7 @@ class Transcoder extends Plugin
             return;
         }
 
-        if (!$event->isNew) {
+        if (!$event->isNew || $asset->propagating || $asset->getIsDraft() || $asset->getIsRevision()) {
             return;
         }
 

@@ -11,6 +11,8 @@
 namespace nystudio107\transcoder\jobs;
 
 use Craft;
+use craft\db\Query;
+use craft\db\Table;
 use craft\elements\Asset;
 use craft\queue\BaseJob;
 use nystudio107\transcoder\Transcoder;
@@ -58,11 +60,27 @@ class InspectMediaAsset extends BaseJob
             throw new RuntimeException(Craft::t('transcoder', 'Media inspection job is missing an asset ID'));
         }
 
-        $asset = Asset::find()->id($this->assetId)->one();
+        $asset = Asset::find()->id($this->assetId)->siteId('*')->unique()->one();
         if (!$asset instanceof Asset) {
-            $this->retryLater($queue, Craft::t('transcoder', 'Asset #{id} is not available yet', [
-                'id' => $this->assetId,
-            ]));
+            // Inspect the element row only on a miss: an in-flight upload and a
+            // trashed asset both disappear from normal Craft element queries.
+            $row = (new Query())->select(['type', 'dateDeleted', 'draftId', 'revisionId'])
+                ->from(Table::ELEMENTS)->where(['id' => $this->assetId])->one();
+            $reason = match (true) {
+                !$row => 'no element row visible to the worker',
+                $row['dateDeleted'] !== null => 'element is trashed',
+                $row['draftId'] !== null => 'element is a draft',
+                $row['revisionId'] !== null => 'element is a revision',
+                default => null,
+            };
+            if (!$this->recoverMissingVideoOutputs && $reason !== null
+                && ($row || $this->attempt > max(0, $this->maxRetries))) {
+                $message = "Skipping automatic inspection for asset #{$this->assetId}: $reason.";
+                Craft::warning($message, __METHOD__);
+                $this->setProgress($queue, 1, $message);
+                return;
+            }
+            $this->retryLater($queue, "Asset #{$this->assetId}: " . ($reason ?? "element exists ({$row['type']}) but no eligible asset was found on any site"));
             return;
         }
 

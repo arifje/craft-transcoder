@@ -62,7 +62,7 @@ class EncodeGif extends BaseJob
     public function execute($queue): void
     {
         $this->startExecutionClock();
-        $asset = Asset::find()->id($this->assetId)->one();
+        $asset = Asset::find()->id($this->assetId)->siteId('*')->unique()->one();
 
         if (!$asset instanceof Asset) {
             Craft::error('Transcoder queue job could not find GIF asset ID: ' . $this->assetId, __METHOD__);

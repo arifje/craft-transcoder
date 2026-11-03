@@ -18,6 +18,19 @@ namespace craft\elements {
         public const EVENT_AFTER_SAVE = 'afterSave';
 
         public bool $resaving = false;
+        public bool $propagating = false;
+        public bool $draft = false;
+        public bool $revision = false;
+
+        public function getIsDraft(): bool
+        {
+            return $this->draft;
+        }
+
+        public function getIsRevision(): bool
+        {
+            return $this->revision;
+        }
     }
 }
 
@@ -93,6 +106,12 @@ namespace {
     assertInspectionCount('existing Asset metadata save', 0, $plugin);
 
     $newUpload = new Asset();
+    foreach (['propagating', 'draft', 'revision'] as $flag) {
+        $derivative = new Asset();
+        $derivative->$flag = true;
+        $plugin->dispatchAssetAfterSave(new ModelEvent($derivative, true));
+        assertInspectionCount($flag, 0, $plugin);
+    }
     $plugin->dispatchAssetAfterSave(new ModelEvent($newUpload, true));
     assertInspectionCount('normal new Asset upload', 1, $plugin);
 

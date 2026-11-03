@@ -41,7 +41,7 @@ class RefreshVideoAsset extends BaseJob
      */
     public function execute($queue): void
     {
-        $asset = Asset::find()->id($this->assetId)->one();
+        $asset = Asset::find()->id($this->assetId)->siteId('*')->unique()->one();
         if (!$asset instanceof Asset) {
             Craft::warning('Transcoder refresh skipped missing video asset #' . ($this->assetId ?? 'unknown'), __METHOD__);
             return;

@@ -75,7 +75,7 @@ class GenerateVideoPosters extends BaseJob
     public function execute($queue): void
     {
         $this->startExecutionClock();
-        $asset = Asset::find()->id($this->assetId)->one();
+        $asset = Asset::find()->id($this->assetId)->siteId('*')->unique()->one();
 
         if (!$asset instanceof Asset) {
             Craft::error('Transcoder poster queue job could not find asset ID: ' . $this->assetId, __METHOD__);

@@ -245,9 +245,11 @@ check(!isset($allowed['errors']) && $allowed['data']['asset']['transcoderVideoSt
 
 $missing = new InspectMediaAsset(['assetId' => PHP_INT_MAX, 'maxRetries' => 1, 'retryDelaySeconds' => 5]);
 $missing->execute($app->getQueue());
-check(count(jobs(InspectMediaAsset::class)) === 3, 'Unavailable source schedules an asynchronous retry');
+check(count(jobs(InspectMediaAsset::class)) === 3, 'Not-yet-visible element schedules an asynchronous retry');
+(new InspectMediaAsset(['assetId' => PHP_INT_MAX, 'attempt' => 2, 'maxRetries' => 1]))->execute($app->getQueue());
+check(count(jobs(InspectMediaAsset::class)) === 3, 'Obsolete automatic inspection finishes without a successor');
 try {
-    (new InspectMediaAsset(['assetId' => PHP_INT_MAX, 'attempt' => 2, 'maxRetries' => 1]))->execute($app->getQueue());
+    (new InspectMediaAsset(['assetId' => PHP_INT_MAX, 'attempt' => 2, 'maxRetries' => 1, 'recoverMissingVideoOutputs' => true]))->execute($app->getQueue());
     throw new LogicException('Expected exhausted retry to fail');
 } catch (RuntimeException $e) {
     check(str_contains($e->getMessage(), 'stopped after 2 attempts'), 'Retry limit fails visibly');
