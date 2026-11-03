@@ -137,6 +137,8 @@ The refresh API does not create or read a source-generation database table. If 4
 
 ### Repairing Video Output
 
+Inspection looks for the asset across all sites, not just the queue worker's current site. Automatic inspections skip trashed assets, drafts and revisions. When no element row is visible, the worker allows the usual delayed retries before logging a warning and stopping. A live asset with an unreachable original still fails visibly, as does an unresolved explicit recovery request.
+
 Editors can double-click a video Asset and use **Transcoder > Retry missing video/posters** in its sidebar (also available on the full Asset editor). Grant their user group the **Transcoder: Retry missing video encodes and posters** permission, alongside permission to view and edit the Asset's volume. Administrators have access automatically.
 
 The button queues a background inspection without saving the Asset or Entry. It checks for missing videos and configured posters, clears inactive error/status files, and queues the required jobs. Valid generated media is preserved; active jobs/processes are left alone. It is not a force-regenerate or filename-cleanup action. Existing failed queue records are not deleted.

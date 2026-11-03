@@ -307,7 +307,8 @@ class Transcoder extends Plugin
             Asset::EVENT_AFTER_SAVE,
 			function (ModelEvent $event) {
                 $asset = $event->sender;
-                if (!$asset instanceof Asset || !$event->isNew) {
+                if (!$asset instanceof Asset || !$event->isNew || $asset->resaving || $asset->propagating
+                    || $asset->getIsDraft() || $asset->getIsRevision()) {
                     return;
                 }
 
