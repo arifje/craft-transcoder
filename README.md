@@ -178,7 +178,7 @@ The **Watermark** settings tab supports:
 * Enable/disable watermarking.
 * Configure an environment-specific watermark path or URL.
 * PNG, JPG, and SVG source images.
-* Width/height settings, with empty values meaning auto/original at the 720px baseline.
+* Set one dimension to preserve the logo ratio, or both for an explicit size. With both empty, original dimensions are capped at 54px wide at the 720px baseline (7.5%). A configured 38px square renders at 17px on 320px video and 57px on 1080px video.
 * Watermark dimensions and padding scale from a 720px video-width baseline so the logo keeps the same visual proportions on low and high resolution encodes.
 * Position options for all corners, edge centers, and center.
 * Top/right/bottom/left padding.

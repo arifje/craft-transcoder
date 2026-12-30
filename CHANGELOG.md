@@ -1,5 +1,9 @@
 # Transcoder Changelog
 
+## 5.0.6 - 2026.12.30
+### Fixed
+* Scale watermarks against the processed video width regardless of logo resolution. Preserve the image ratio for one automatic dimension and cap fully automatic sizing at 7.5% of frame width. Existing encodes are unchanged.
+
 ## 5.0.5 - 2026.11.03
 ### Fixed
 * Inspect and process uploaded media across sites. Skip obsolete automatic inspections for trashed or derivative elements and warn when an ID still has no element row after bounded retries. Live assets with unavailable sources still fail visibly.

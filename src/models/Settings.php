@@ -152,12 +152,12 @@ class Settings extends Model
     public string|bool|null $videoWatermarkUrl = '';
 
     /**
-     * @var int|string Watermark width at 720px video width, or empty for original width at that baseline
+     * @var int|string Width at 720px video width. Fully automatic sizing caps width at 54px at that baseline.
      */
     public int|string $videoWatermarkWidth = '';
 
     /**
-     * @var int|string Watermark height at 720px video width, or empty for original height at that baseline
+     * @var int|string Height at 720px video width, or empty to preserve the logo ratio.
      */
     public int|string $videoWatermarkHeight = '';
 

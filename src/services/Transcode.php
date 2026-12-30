@@ -4883,47 +4883,22 @@ class Transcode extends Component
 	 */
 	protected function getWatermarkScale2RefFilter(array $watermarkConfig): string
 	{
+		// In scale2ref, iw is the second input (processed video). main_w/main_h
+		// describe the first input (logo). -1 would inherit the video's aspect ratio.
 		$width = $watermarkConfig['width'];
 		$height = $watermarkConfig['height'];
-
-		$withPulse = $watermarkConfig['animation'] === 'pulse';
 		if ($width === null && $height === null) {
-			return 'scale2ref=w=' . $this->getWatermarkReferenceDimensionExpression('iw', $withPulse)
-				. ':h=' . $this->getWatermarkReferenceDimensionExpression('ih', $withPulse)
-				. ':eval=frame';
+			// Limit unconfigured high-resolution artwork to 7.5% of the frame width.
+			$width = 'min(main_w,54)';
+		}
+		$width ??= $height . '*main_w/main_h';
+		$height ??= $width . '*main_h/main_w';
+		$scale = '*iw/720';
+		if ($watermarkConfig['animation'] === 'pulse') {
+			$scale .= '*(1+0.04*sin(2*PI*t/3))';
 		}
 
-		if ($width !== null && $height !== null) {
-			return 'scale2ref=w=' . $this->getWatermarkReferenceDimensionExpression($width, $withPulse)
-				. ':h=' . $this->getWatermarkReferenceDimensionExpression($height, $withPulse)
-				. ':eval=frame';
-		}
-
-		if ($width !== null) {
-			return 'scale2ref=w=' . $this->getWatermarkReferenceDimensionExpression($width, $withPulse)
-				. ':h=-1:eval=frame';
-		}
-
-		return 'scale2ref=w=-1:h=' . $this->getWatermarkReferenceDimensionExpression($height, $withPulse)
-			. ':eval=frame';
-	}
-
-	/**
-	 * Return a watermark dimension expression based on the encoded video width.
-	 *
-	 * @param int|string $dimension
-	 * @param bool $withPulse
-	 * @return string
-	 */
-	protected function getWatermarkReferenceDimensionExpression(int|string $dimension, bool $withPulse = false): string
-	{
-		$expression = $dimension . '*main_w/720';
-
-		if ($withPulse) {
-			$expression = '(' . $expression . ')*(1+0.04*sin(2*PI*t/3))';
-		}
-
-		return $expression;
+		return "scale2ref=w='max(1,round({$width}{$scale}))':h='max(1,round({$height}{$scale}))':eval=frame";
 	}
 
 	/**

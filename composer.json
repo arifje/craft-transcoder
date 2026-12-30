@@ -2,7 +2,7 @@
   "name": "nystudio107/craft-transcoder",
   "description": "Transcode video & audio files to various formats, and provide video thumbnails",
   "type": "craft-plugin",
-  "version": "5.0.5",
+  "version": "5.0.6",
   "keywords": [
     "craft",
     "cms",
@@ -54,6 +54,7 @@
       "@php tests/media-output-location-harness.php",
       "@php tests/shell-escaping-harness.php"
     ],
+    "test:watermark": "@php tests/watermark-scale-harness.php",
     "test:craft5": "@php tests/craft5/integration.php"
   },
   "config": {

@@ -85,7 +85,7 @@ return [
     'videoWatermarkPath' => App::env('TRANSCODER_WATERMARK_PATH') ?: '',
     'videoWatermarkUrl' => App::env('TRANSCODER_WATERMARK_URL') ?: '',
 
-    // Watermark dimensions in pixels. Leave empty for original image size
+    // Pixels at 720px video width. Both empty: original size capped at 7.5% width.
     'videoWatermarkWidth' => '',
     'videoWatermarkHeight' => '',
 
