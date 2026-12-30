@@ -32,9 +32,11 @@ use nystudio107\transcoder\jobs\EncodeVideo;
 use nystudio107\transcoder\jobs\GenerateVideoPosters;
 use nystudio107\transcoder\jobs\InspectMediaAsset;
 use nystudio107\transcoder\jobs\RefreshVideoAsset;
+use nystudio107\transcoder\jobs\ReencodeVideo;
 use nystudio107\transcoder\models\Settings;
 use nystudio107\transcoder\Transcoder;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 use Throwable;
 use yii\base\Exception;
 use yii\base\InvalidConfigException;
@@ -542,68 +544,8 @@ class Transcode extends Component
 			}
 		}
 
-		$detectedCropFilter = null;
-		if ($generate && $settings->autoCropVideoBlackBars && $filePathResolved !== null) {
-			Craft::info("Transcoder: video black-bar auto crop enabled for $filePathResolved", __METHOD__);
-			$detectedCropFilter = $this->detectVideoBlackBarCrop($filePathResolved);
-			if ($detectedCropFilter !== null) {
-				$videoOptions['preVideoFilters'][] = $detectedCropFilter;
-				Craft::info("Transcoder: applying detected video crop filter $detectedCropFilter for $filePathResolved", __METHOD__);
-			} else {
-				Craft::info("Transcoder: no video crop filter applied for $filePathResolved", __METHOD__);
-			}
-		}
-
-		$watermarkDebug = $this->getVideoWatermarkStatusDebug($encodingOptions);
-		$watermarkConfig = $this->getVideoWatermarkConfig($encodingOptions);
-
-		$ffmpegCmd = $settings['ffmpegPath']
-			. $this->getFfmpegInputArgs($filePathResolved);
-
-		if ($watermarkConfig !== null) {
-			$ffmpegCmd .= ' -loop 1 -i ' . escapeshellarg($watermarkConfig['path']);
-		}
-
-		$ffmpegCmd .= ' -vcodec ' . $thisEncoder['videoCodec']
-			. ' ' . $thisEncoder['videoCodecOptions']
-			. ' -bufsize 1000k'
-			. ' -threads ' . $thisEncoder['threads'];
-
-		if (!empty($videoOptions['videoFrameRate'])) {
-			$ffmpegCmd .= ' -r ' . escapeshellarg((string)$videoOptions['videoFrameRate']);
-		}
-
-		// Disabled bitrate setting (as in original)
-		// if (!empty($videoOptions['videoBitRate'])) {
-		//     $ffmpegCmd .= ' -b:v ' . $videoOptions['videoBitRate']
-		//         . ' -maxrate ' . $videoOptions['videoBitRate'];
-		// }
-
-		if ($watermarkConfig !== null) {
-			$filterComplex = $this->buildVideoWatermarkFilterComplex($videoOptions, $watermarkConfig, $filePathResolved);
-			$ffmpegCmd .= ' -filter_complex ' . escapeshellarg($filterComplex)
-				. ' -map ' . escapeshellarg('[vout]')
-				. ' -map ' . escapeshellarg('0:a?');
-			Craft::info("Transcoder: applying video watermark {$watermarkConfig['label']} with filter graph: $filterComplex", __METHOD__);
-		} else {
-			$ffmpegCmd = $this->addScalingFfmpegArgs($videoOptions, $ffmpegCmd);
-		}
-
-		if (empty($videoOptions['audioBitRate']) && empty($videoOptions['audioSampleRate']) && empty($videoOptions['audioChannels'])) {
-			$ffmpegCmd .= ' -c:a copy';
-		} else {
-			$ffmpegCmd .= ' -acodec ' . $thisEncoder['audioCodec'];
-			if (!empty($videoOptions['audioBitRate'])) {
-				$ffmpegCmd .= ' -b:a ' . escapeshellarg((string)$videoOptions['audioBitRate']);
-			}
-			if (!empty($videoOptions['audioSampleRate'])) {
-				$ffmpegCmd .= ' -ar ' . escapeshellarg((string)$videoOptions['audioSampleRate']);
-			}
-			if (!empty($videoOptions['audioChannels'])) {
-				$ffmpegCmd .= ' -ac ' . escapeshellarg((string)$videoOptions['audioChannels']);
-			}
-			$ffmpegCmd .= ' ' . $thisEncoder['audioCodecOptions'];
-		}
+		[$ffmpegCmd, $watermarkConfig, $watermarkDebug, $detectedCropFilter] =
+			$this->buildVideoCommand($filePathResolved, $videoOptions, $encodingOptions, $generate);
 
 		$stagedEncodedFile = $encodedFile . '.part-' . bin2hex(random_bytes(8));
 		$ffmpegCmd .= ' -f ' . $thisEncoder['fileFormat']
@@ -666,6 +608,210 @@ class Transcode extends Component
 			'url' => '',
 			'error' => 'Encoding disabled',
 		]);
+	}
+
+	/** Keep manual requests separate from playback status so the published file stays live. */
+	public function queueForcedVideoEncode(Asset $asset, ?ReencodeVideo $replacement = null, int $delay = 0): bool
+	{
+		$key = 'reencode-' . $asset->id;
+		$lock = $this->acquireVideoQueueLock($key);
+		if (!is_resource($lock)) {
+			throw new RuntimeException('Cannot lock the re-encode request.');
+		}
+		try {
+			$jobId = $this->readVideoStatus($key)['jobId'] ?? null;
+			if (!$replacement && $jobId && in_array(Craft::$app->getQueue()->status($jobId), [
+				\yii\queue\Queue::STATUS_WAITING, \yii\queue\Queue::STATUS_RESERVED,
+			], true)) {
+				return false;
+			}
+			$job = $replacement ?? new ReencodeVideo([
+				'assetId' => $asset->id,
+				'queueTtrSeconds' => max(1, (int)Transcoder::$plugin->getSettings()->videoQueueTtrSeconds),
+			]);
+			$id = $this->pushQueueJob($job, $delay, $job->queueTtrSeconds);
+			if (!$id) {
+				throw new RuntimeException('Queue rejected video re-encode.');
+			}
+			$this->writeVideoStatusByKey($key, ['jobId' => $id]);
+			return true;
+		} finally {
+			$this->releaseVideoQueueLock($lock);
+		}
+	}
+
+	/** Replace only an existing managed video, never the source or posters. */
+	public function replaceEncodedVideo(Asset $asset, int $deadline): void
+	{
+		$settings = Transcoder::$plugin->getSettings();
+		$options = $settings->autoEncodeVideoOptions;
+		$encoding = $settings->autoEncodeEncodingOptions;
+		$info = $this->getVideoOutputInfo($asset, $options, false);
+		$target = $info['encodedFile'];
+		$source = $info['source'];
+		$owner = $this->getVideoOutputOwnerId($target);
+		if (!$source || !is_file($source) || !is_file($target) || is_link($target)
+			|| realpath($source) === realpath($target) || !$this->isSafeAutomaticRefreshPath($target, 'output')
+			|| ($owner !== null && $owner !== (int)$asset->id)) {
+			throw new RuntimeException('Cannot safely replace this video. Check the original and use Retry missing video/posters for missing output.');
+		}
+		$before = $this->videoFileIdentity($target);
+		$sourceBefore = $this->videoFileIdentity($source);
+		$options = $this->coalesceOptions('defaultVideoOptions', $options);
+		$encoder = $settings->videoEncoders[$options['videoEncoder']];
+		[$command, $watermark, $debug] = $this->buildVideoCommand($source, $options, $encoding, true);
+		if ($debug['enabled'] && $debug['requested'] && !$watermark) {
+			throw new RuntimeException('Configured watermark unavailable. Existing video preserved.');
+		}
+
+		$staged = $target . '.part-' . bin2hex(random_bytes(8));
+		$lock = $this->acquireVideoQueueLock('video-asset-' . $asset->id);
+		if (!is_resource($lock)) {
+			throw new RuntimeException('Cannot lock video replacement.');
+		}
+		try {
+			if ($this->isAutomaticVideoAssetWorkActive($asset) || $this->hasAutomaticVideoAssetStagingFiles($asset)) {
+				throw new RuntimeException('Video processing is active. Retry after it completes.');
+			}
+			// Reserve the staging path before releasing the short-lived queue lock.
+			$handle = fopen($staged, 'x');
+			if (!$handle) {
+				throw new RuntimeException('Cannot create temporary video output.');
+			}
+			fclose($handle);
+		} finally {
+			$this->releaseVideoQueueLock($lock);
+		}
+
+		try {
+			$this->renderReplacement($command . ' -f ' . $encoder['fileFormat'], $staged, $deadline);
+			clearstatcache();
+			$current = Asset::find()->id($asset->id)->siteId($asset->siteId)->one();
+			if (!$current || $current->getPath() !== $asset->getPath() || $current->volumeId !== $asset->volumeId
+				|| $current->dateModified != $asset->dateModified || !$this->isRuntimeEncodingEnabled()
+				|| $this->videoFileIdentity($target) !== $before || $this->videoFileIdentity($source) !== $sourceBefore) {
+				throw new RuntimeException('Encoding disabled or video changed during re-encode. Replacement cancelled.');
+			}
+			if (!rename($staged, $target)) {
+				throw new RuntimeException('Could not publish replacement video.');
+			}
+			$this->claimVideoOutput($asset, $target);
+		} finally {
+			if (is_file($staged)) {
+				@unlink($staged);
+			}
+		}
+	}
+
+	/** Ignore access times, which change during playback and encoding. */
+	private function videoFileIdentity(string $path): array
+	{
+		$stat = stat($path);
+		if (!$stat || is_link($path)) {
+			throw new RuntimeException('Cannot verify video file identity.');
+		}
+		return [$stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime']];
+	}
+
+	/** Run inside the queue slot and verify a video stream before publication. */
+	protected function renderReplacement(string $command, string $staged, int $deadline): void
+	{
+		if (time() >= $deadline) {
+			throw new RuntimeException('Video re-encode deadline exceeded.');
+		}
+		$process = Process::fromShellCommandline('exec ' . $command . ' -nostdin -loglevel error -y ' . escapeshellarg($staged));
+		$process->setTimeout(max(1, $deadline - time()));
+		try {
+			$process->start();
+			while ($process->isRunning()) {
+				$process->checkTimeout();
+				if (!$this->isRuntimeEncodingEnabled()) {
+					throw new RuntimeException('Video re-encode disabled.');
+				}
+				usleep(500000);
+			}
+			if (!$process->isSuccessful()) {
+				throw new RuntimeException('FFmpeg re-encode failed with exit code ' . $process->getExitCode());
+			}
+		} finally {
+			$process->stop(2);
+		}
+		foreach ($this->getFileInfo($staged)['streams'] ?? [] as $stream) {
+			if (($stream['codec_type'] ?? '') === 'video' && !empty($stream['width']) && !empty($stream['height'])) {
+				return;
+			}
+		}
+		throw new RuntimeException('Replacement video failed verification.');
+	}
+
+	/** Shared command for ordinary encodes and staged editor replacements. */
+	protected function buildVideoCommand(string $filePathResolved, array $videoOptions, array $encodingOptions, bool $generate): array
+	{
+		$settings = Transcoder::$plugin->getSettings();
+		$thisEncoder = $settings->videoEncoders[$videoOptions['videoEncoder']];
+		$detectedCropFilter = null;
+		if ($generate && $settings->autoCropVideoBlackBars) {
+			Craft::info("Transcoder: video black-bar auto crop enabled for $filePathResolved", __METHOD__);
+			$detectedCropFilter = $this->detectVideoBlackBarCrop($filePathResolved);
+			if ($detectedCropFilter !== null) {
+				$videoOptions['preVideoFilters'][] = $detectedCropFilter;
+				Craft::info("Transcoder: applying detected video crop filter $detectedCropFilter for $filePathResolved", __METHOD__);
+			} else {
+				Craft::info("Transcoder: no video crop filter applied for $filePathResolved", __METHOD__);
+			}
+		}
+
+		$watermarkDebug = $this->getVideoWatermarkStatusDebug($encodingOptions);
+		$watermarkConfig = $this->getVideoWatermarkConfig($encodingOptions);
+
+		$ffmpegCmd = $settings['ffmpegPath']
+			. $this->getFfmpegInputArgs($filePathResolved);
+
+		if ($watermarkConfig !== null) {
+			$ffmpegCmd .= ' -loop 1 -i ' . escapeshellarg($watermarkConfig['path']);
+		}
+
+		$ffmpegCmd .= ' -vcodec ' . $thisEncoder['videoCodec']
+			. ' ' . $thisEncoder['videoCodecOptions']
+			. ' -bufsize 1000k'
+			. ' -threads ' . $thisEncoder['threads'];
+
+		if (!empty($videoOptions['videoFrameRate'])) {
+			$ffmpegCmd .= ' -r ' . escapeshellarg((string)$videoOptions['videoFrameRate']);
+		}
+
+		// Disabled bitrate setting (as in original)
+		// if (!empty($videoOptions['videoBitRate'])) {
+		//     $ffmpegCmd .= ' -b:v ' . $videoOptions['videoBitRate']
+		//         . ' -maxrate ' . $videoOptions['videoBitRate'];
+		// }
+
+		if ($watermarkConfig !== null) {
+			$filterComplex = $this->buildVideoWatermarkFilterComplex($videoOptions, $watermarkConfig, $filePathResolved);
+			$ffmpegCmd .= ' -filter_complex ' . escapeshellarg($filterComplex)
+				. ' -map ' . escapeshellarg('[vout]')
+				. ' -map ' . escapeshellarg('0:a?');
+			Craft::info("Transcoder: applying video watermark {$watermarkConfig['label']} with filter graph: $filterComplex", __METHOD__);
+		} else {
+			$ffmpegCmd = $this->addScalingFfmpegArgs($videoOptions, $ffmpegCmd);
+		}
+
+		if (empty($videoOptions['audioBitRate']) && empty($videoOptions['audioSampleRate']) && empty($videoOptions['audioChannels'])) {
+			$ffmpegCmd .= ' -c:a copy';
+		} else {
+			$ffmpegCmd .= ' -acodec ' . $thisEncoder['audioCodec'];
+			if (!empty($videoOptions['audioBitRate'])) {
+				$ffmpegCmd .= ' -b:a ' . escapeshellarg((string)$videoOptions['audioBitRate']);
+			}
+			if (!empty($videoOptions['audioSampleRate'])) {
+				$ffmpegCmd .= ' -ar ' . escapeshellarg((string)$videoOptions['audioSampleRate']);
+			}
+			if (!empty($videoOptions['audioChannels'])) {
+				$ffmpegCmd .= ' -ac ' . escapeshellarg((string)$videoOptions['audioChannels']);
+			}
+			$ffmpegCmd .= ' ' . $thisEncoder['audioCodecOptions'];
+		}
+		return [$ffmpegCmd, $watermarkConfig, $watermarkDebug, $detectedCropFilter];
 	}
 
 	/**

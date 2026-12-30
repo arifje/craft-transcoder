@@ -1,5 +1,9 @@
 # Transcoder Changelog
 
+## 5.0.7 - 2026.12.30
+### Added
+* Add a separately permissioned Force re-encode video action to the asset sidebar, with confirmation and a verified replacement at the existing URL.
+
 ## 5.0.6 - 2026.12.30
 ### Fixed
 * Scale watermarks against the processed video width regardless of logo resolution. Preserve the image ratio for one automatic dimension and cap fully automatic sizing at 7.5% of frame width. Existing encodes are unchanged.

@@ -1,10 +1,20 @@
 <div class="meta transcoder-asset-recovery">
     <h2>{{ 'Transcoder'|t('transcoder') }}</h2>
+    {% if canRetry %}
     <button type="button" class="btn js-transcoder-retry-video"
             data-asset-id="{{ assetId }}" data-site-id="{{ siteId }}"
             style="max-width: 100%; white-space: normal;">
         {{ 'Retry missing video/posters'|t('transcoder') }}
     </button>
+    {% endif %}
+    {% if canForce %}
+    <button type="button" class="btn js-transcoder-retry-video"
+            data-asset-id="{{ assetId }}" data-site-id="{{ siteId }}"
+            data-confirm="{{ 'Re-encode this video from the original with the current settings? The new encode will replace the existing one. Posters will stay unchanged.'|t('transcoder')|e('html_attr') }}"
+            style="max-width: 100%; white-space: normal; margin-top: 6px;">
+        {{ 'Force re-encode video'|t('transcoder') }}
+    </button>
+    {% endif %}
     <span class="spinner hidden" aria-hidden="true"></span>
     <p class="transcoder-recovery-message small" role="status" aria-live="polite"></p>
 </div>
@@ -18,20 +28,23 @@ if (!window.transcoderAssetRecoveryRegistered) {
         event.preventDefault();
         event.stopPropagation();
         if (button.disabled) return;
+        var force = button.dataset.confirm;
+        if (force && !window.confirm(force)) return;
         var panel = button.closest('.transcoder-asset-recovery');
         var message = panel.querySelector('.transcoder-recovery-message');
         var spinner = panel.querySelector('.spinner');
-        button.disabled = true;
+        var buttons = panel.querySelectorAll('button');
+        buttons.forEach(function(item) { item.disabled = true; });
         button.setAttribute('aria-busy', 'true');
         spinner.classList.remove('hidden');
         message.classList.remove('error');
         message.textContent = '';
-        Craft.sendActionRequest('POST', 'transcoder/media-recovery/retry', {
+        Craft.sendActionRequest('POST', 'transcoder/media-recovery/' + (force ? 'force' : 'retry'), {
             data: {assetId: button.dataset.assetId, siteId: button.dataset.siteId}
         }).then(function(response) {
             message.textContent = response.data.message;
         }).catch(function(error) {
-            button.disabled = false;
+            buttons.forEach(function(item) { item.disabled = false; });
             message.classList.add('error');
             message.textContent = (error.response && error.response.data && error.response.data.message)
                 || Craft.t('transcoder', 'Could not queue the check. Please try again later.');

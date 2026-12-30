@@ -19,9 +19,19 @@ class MediaRecoveryController extends Controller
 {
     public function actionRetry(): Response
     {
+        return $this->queueRecovery(false);
+    }
+
+    public function actionForce(): Response
+    {
+        return $this->queueRecovery(true);
+    }
+
+    private function queueRecovery(bool $force): Response
+    {
         $this->requirePostRequest();
         $this->requireCpRequest();
-        $this->requirePermission(AssetEditor::RETRY_PERMISSION);
+        $this->requirePermission($force ? AssetEditor::FORCE_PERMISSION : AssetEditor::RETRY_PERMISSION);
         $request = Craft::$app->getRequest();
         $assetId = filter_var($request->getRequiredBodyParam('assetId'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $siteId = filter_var($request->getRequiredBodyParam('siteId'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -45,11 +55,23 @@ class MediaRecoveryController extends Controller
         if (!$transcode->canStartEncodingFromCurrentRequest()) {
             throw new ForbiddenHttpException('This server is not allowed to queue encoding.');
         }
+        if ($force && !$settings->enableVideoEncoding) {
+            throw new BadRequestHttpException('Video encoding is disabled.');
+        }
         if (!$transcode->isRuntimeEncodingEnabled() || (!$settings->enableVideoEncoding && !$settings->enableVideoPosters)) {
             throw new BadRequestHttpException('Video encoding and poster recovery are disabled.');
         }
 
         try {
+            if ($force) {
+                $queued = $transcode->queueForcedVideoEncode($asset);
+                return $this->asJson([
+                    'success' => true,
+                    'message' => $queued
+                        ? Craft::t('transcoder', 'Video re-encode queued.')
+                        : Craft::t('transcoder', 'A re-encode is already queued for this video.'),
+                ]);
+            }
             $jobId = Craft::$app->getQueue()->push(new InspectMediaAsset([
                 'assetId' => (int)$asset->id,
                 'recoverMissingVideoOutputs' => true,

@@ -17,6 +17,7 @@ use yii\base\Event;
 final class AssetEditor
 {
     public const RETRY_PERMISSION = 'transcoder:retry-video';
+    public const FORCE_PERMISSION = 'transcoder:force-reencode';
 
     public static function register(): void
     {
@@ -24,6 +25,9 @@ final class AssetEditor
             $event->permissions[] = [
                 'heading' => 'Transcoder',
                 'permissions' => [
+                    self::FORCE_PERMISSION => [
+                        'label' => Craft::t('transcoder', 'Force re-encode videos'),
+                    ],
                     self::RETRY_PERMISSION => [
                         'label' => Craft::t('transcoder', 'Retry missing video encodes and posters'),
                     ],
@@ -42,7 +46,10 @@ final class AssetEditor
             || !Transcoder::$plugin->transcode->isVideoAsset($asset)) {
             return;
         }
-        if (!Craft::$app->getUser()->checkPermission(self::RETRY_PERMISSION)
+        $user = Craft::$app->getUser();
+        $canRetry = $user->checkPermission(self::RETRY_PERMISSION);
+        $canForce = $user->checkPermission(self::FORCE_PERMISSION) && Transcoder::$plugin->getSettings()->enableVideoEncoding;
+        if ((!$canRetry && !$canForce)
             || !Craft::$app->getElements()->canView($asset)
             || !Craft::$app->getElements()->canSave($asset)) {
             return;
@@ -50,6 +57,8 @@ final class AssetEditor
 
         $event->html .= Craft::$app->getView()->renderTemplate('transcoder/_asset-recovery', [
             'assetId' => $asset->id,
+            'canForce' => $canForce,
+            'canRetry' => $canRetry,
             'siteId' => $asset->siteId,
         ], View::TEMPLATE_MODE_CP);
     }

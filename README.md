@@ -139,6 +139,8 @@ The refresh API does not create or read a source-generation database table. If 4
 
 ### Repairing Video Output
 
+To apply current encoding settings (including the watermark) to an existing video, open the video asset sidebar and confirm **Force re-encode video**. Grant editors **Transcoder > Force re-encode videos** separately from retry access. The worker needs the existing encode on local or shared storage. It verifies the replacement before swapping it into the same path. Originals and posters stay unchanged. A CDN may need a purge for that URL.
+
 Inspection looks for the asset across all sites, not just the queue worker's current site. Automatic inspections skip trashed assets, drafts and revisions. When no element row is visible, the worker allows the usual delayed retries before logging a warning and stopping. A live asset with an unreachable original still fails visibly, as does an unresolved explicit recovery request.
 
 Editors can double-click a video Asset and use **Transcoder > Retry missing video/posters** in its sidebar (also available on the full Asset editor). Grant their user group the **Transcoder: Retry missing video encodes and posters** permission, alongside permission to view and edit the Asset's volume. Administrators have access automatically.
